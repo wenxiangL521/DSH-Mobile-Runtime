@@ -24,6 +24,12 @@ HARNESS_PATHS = ["/opt/dsh", "/usr/local/bin/dsh"]
 ID_HASH_LEN = 12
 # The permission presets of /opt/dsh/mobile/android.patch.yml, in the order the harness reports them.
 PRESET_IDS = ["danger-full-access", "ask-commands"]
+# Every check of scripts/desktop-tests/run.sh must be present and true in the desktop smoke result.
+DESKTOP_SMOKE_KEYS = {
+    "ran", "binaries", "breezeIcons", "fonts", "qsvgIcon", "vncPasswordFile",
+    "vncHandshake", "vncAuthOnly", "dbusViaLaunch", "lxqtSessionAlive",
+    "openboxAlive", "lxqtPanelAlive", "dbusGetId", "passed",
+}
 # What the gate of /opt/dsh/mobile/permission.mjs says when it denies a call: the code (`tool/result` event,
 # `data.error.code`) and when it is used. The assembler reads the codes and the size limit from the module itself
 # and stops if this table and the module disagree, so the manifest never documents something the code does not do.
@@ -181,6 +187,8 @@ def main():
     ap.add_argument("--previous-manifest", help="manifest.json of the previous published release (id reuse check)")
     a = ap.parse_args()
     pins = env_file(os.path.join(HERE, "versions.env"))
+    desktop_packages = [p.strip() for p in pins.get("DESKTOP_PACKAGES", "").split(",") if p.strip()]
+    assert desktop_packages, "versions.env has no DESKTOP_PACKAGES"
     os.makedirs(a.out, exist_ok=True)
     art = a.artifacts
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
@@ -200,7 +208,25 @@ def main():
         assert ddoc["abi"] == abi and ddoc["debianArch"] == doc["debianArch"], f"{abi}: desktop build ABI"
         assert ddoc["harnessVersion"] == doc["harnessVersion"] and ddoc["nodeVersion"] == doc["nodeVersion"], \
             f"{abi}: desktop build versions differ"
+        assert ddoc["debianSnapshot"] == doc["debianSnapshot"], f"{abi}: desktop Debian snapshot differs"
+        assert ddoc["pnpmVersion"] == doc["pnpmVersion"], f"{abi}: desktop pnpm version differs"
+        assert ddoc["baseId"].endswith("-desktop"), f"{abi}: desktop baseId {ddoc['baseId']!r} does not end with -desktop"
         smoke[abi] = json.load(open(os.path.join(d, f"smoke-{abi}.json")))
+        dsmoke_path = os.path.join(dd, f"smoke-{abi}.json")
+        assert os.path.isfile(dsmoke_path), f"{abi}: desktop smoke result missing ({dsmoke_path})"
+        dsmoke = json.load(open(dsmoke_path))
+        assert dsmoke.get("abi") == abi, f"{abi}: desktop smoke ran another ABI"
+        desk = dsmoke.get("desktop")
+        assert isinstance(desk, dict) and desk, f"{abi}: desktop smoke result has no desktop field"
+        missing_keys = sorted(DESKTOP_SMOKE_KEYS - set(desk))
+        assert not missing_keys, f"{abi}: desktop smoke result lacks {missing_keys}"
+        failed = sorted(k for k, v in desk.items() if v is not True)
+        assert not failed, f"{abi}: desktop smoke checks are not all true: {failed}"
+        dp = os.path.join(dd, f"debian-packages-{abi}.txt")
+        assert os.path.isfile(dp), f"{abi}: desktop Debian package list missing ({dp})"
+        installed = {line.split()[0] for line in open(dp) if line.strip()}
+        missing_pkgs = [p for p in desktop_packages if p not in installed]
+        assert not missing_pkgs, f"{abi}: desktop Debian package list lacks {missing_pkgs}"
         # The smoke test already stops the build on a failure; this makes the release itself refuse too.
         m = smoke[abi]["modulePack"]
         assert m["responsesIdenticalOnVsOff"] is True and m["outsideTreeModuleFromDisk"] is True, f"{abi}: module pack checks"
@@ -249,6 +275,7 @@ def main():
         }
         for extra in (f"debian-packages-{abi}.txt",):
             shutil.copy2(os.path.join(d, extra), os.path.join(a.out, extra))
+        shutil.copy2(dp, os.path.join(a.out, f"debian-packages-{abi}-desktop.txt"))
 
     harness_version = layer_docs[ABIS[0]]["harnessVersion"]
     node_version = layer_docs[ABIS[0]]["nodeVersion"]

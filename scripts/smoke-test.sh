@@ -28,11 +28,18 @@
 #      permission module broken in five ways never lets a command run unasked (fail closed);
 #   6. start-to-readiness is measured 3 times for pack on and pack off, and the path
 #      system calls of one start of each are counted when strace and sudo are available.
+#   7. when DESKTOP=1, the optional desktop base gets a headless smoke test
+#      (scripts/desktop-tests/run.sh): required files/bins, Breeze icons and SVG
+#      plugin, fonts, VncAuth-only RFB 003.008 handshake, and startlxqt launching
+#      the session bus via dbus-launch with lxqt-session/openbox/lxqt-panel and
+#      dbus-send GetId; its checks are written to the "desktop" field.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ABI=$1; LAYERS=$(realpath "$2"); PD=$(realpath "$3"); RESULT=$(realpath -m "$4")
 WORK=$(realpath -m "${WORK:-$PWD/work/smoke-$ABI}")
 PORT=3080
+DESKTOP=${DESKTOP:-0}
+DESKTOP_JSON=null
 R=$WORK/rootfs
 LOG=$WORK/harness.log
 ERR=$WORK/harness.err
@@ -478,6 +485,34 @@ fi
 { redact < "$LOG"; echo "--- stderr"; redact < "$ERR"; } > "$WORK/harness-redacted.log"
 unset TOKEN
 
+########################################################################
+if [ "$DESKTOP" = "1" ]; then
+  echo "== headless desktop smoke (DESKTOP=1)"
+  DTDIR=$R/tmp/desktop-tests
+  rm -rf "$DTDIR"; mkdir -p "$DTDIR/logs"
+  cp "$HERE"/desktop-tests/run.sh "$HERE"/desktop-tests/rfb.mjs "$DTDIR/"
+  chmod 755 "$DTDIR/run.sh"
+  if ! ( GUEST_ENV=; proot_run "exec timeout --signal=TERM --kill-after=10 240 bash /tmp/desktop-tests/run.sh /tmp/desktop-tests/result.json" ) > "$WORK/desktop-smoke.txt" 2>&1; then
+    echo "--- desktop smoke output"; tail -80 "$WORK/desktop-smoke.txt"
+    echo "--- desktop logs"
+    for f in "$R"/tmp/desktop-tests/logs/*; do
+      if [ -f "$f" ]; then echo "--- $(basename "$f")"; tail -80 "$f"; fi
+    done
+    echo "desktop smoke failed" >&2
+    exit 1
+  fi
+  cat "$WORK/desktop-smoke.txt"
+  mkdir -p "$WORK/desktop-logs"
+  cp -a "$R/tmp/desktop-tests/logs/." "$WORK/desktop-logs/" 2>/dev/null || true
+  cp "$R/tmp/desktop-tests/result.json" "$WORK/desktop-result.json"
+  DESKTOP_JSON=$(cat "$WORK/desktop-result.json")
+  echo "$DESKTOP_JSON" | jq -e 'type == "object" and length > 0 and all(.[]; . == true)' >/dev/null \
+    || { echo "desktop smoke result is not all true: $DESKTOP_JSON" >&2; exit 1; }
+  echo "desktop smoke passed"
+else
+  echo "== headless desktop smoke skipped (DESKTOP=$DESKTOP)"
+fi
+
 cat > "$RESULT" <<EOF
 {"abi": "$ABI", "runner": "$(uname -m) $(nproc) CPUs", "extractSeconds": $EXTRACT,
  "firstStartToReadySeconds": $FIRST, "warmStartToReadySeconds": $ON_MED,
@@ -488,6 +523,7 @@ cat > "$RESULT" <<EOF
   "callsCompared": $CALLS_N, "callsOk": $ON_OK, "responsesIdenticalOnVsOff": $EQUAL,
   "degradedCasesPassed": $DEGRADED, "outsideTreeModuleFromDisk": $OUTSIDE_OK},
  "shellPermissions": {"harnessStarts": $SHELL_STARTS, "scenariosPassed": $SHELL_SCENARIOS, "failClosedVariants": $SHELL_CLOSED,
-  "catalog": $SHELL_CATALOG}}
+  "catalog": $SHELL_CATALOG},
+ "desktop": $DESKTOP_JSON}
 EOF
 cat "$RESULT"

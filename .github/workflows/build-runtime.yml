@@ -231,6 +231,8 @@ jobs:
             ${{ runner.temp }}/smoke-${{ matrix.variant }}/guest-checks.txt
             ${{ runner.temp }}/smoke-${{ matrix.variant }}/harness-redacted.log
             ${{ runner.temp }}/smoke-${{ matrix.variant }}/shell-*.txt
+            ${{ runner.temp }}/smoke-${{ matrix.variant }}/desktop-smoke.txt
+            ${{ runner.temp }}/smoke-${{ matrix.variant }}/desktop-logs/*
           if-no-files-found: ignore
 
   release:

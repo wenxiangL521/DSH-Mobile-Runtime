@@ -19,6 +19,8 @@ Our fork builds four layer variants: **arm64-v8a** and **x86_64**, each with and
 optional LXQt desktop. The minimal base keeps the upstream Debian packages; the desktop base
 variant adds **LXQt 2** (`lxqt-core`, `openbox`), **TigerVNC** (`tigervnc-standalone-server`,
 `tigervnc-tools`), `dbus`/`dbus-x11` and fonts (`fonts-dejavu-core`, `fonts-wqy-zenhei`).
+It also includes `kf6-breeze-icon-theme`, `hicolor-icon-theme` and `qt6-svg-plugins`
+(the Qt 6 SVG icon engine, so Breeze SVG icons render in LXQt).
 The manifest lists the desktop base as `desktopBase` under each architecture; DSH Mobile
 selects it with the "Download desktop runtime" switch. The App can also install the same
 packages on demand in an older minimal runtime, starts `Xtigervnc` bound to `127.0.0.1:5901`
@@ -38,12 +40,14 @@ reproducible and new security/point-release packages are picked up deliberately.
 | `manifest.json.sig` | Ed25519 signature of `manifest.json`, base64. |
 | `SHA256SUMS.txt` | `sha256sum` output for every other asset. |
 | `dsh-runtime-base-<abi>.tar.zst` | Base layer: Debian, Node.js, pnpm, runtime support files. |
+| `dsh-runtime-base-<abi>-desktop.tar.zst` | Optional desktop base: the base layer plus LXQt, TigerVNC, fonts and SVG icon support. |
 | `dsh-runtime-harness-<abi>.tar.zst` | Harness layer: `/opt/dsh` and `/usr/local/bin/dsh`. |
 | `android-<abi>-libproot.so` | proot for Android. Install as `jniLibs/<abi>/libproot.so`. |
 | `android-<abi>-libproot-loader.so` | proot's loader. Install as `jniLibs/<abi>/libproot-loader.so`. |
 | `proot-source-<commit>.tar.gz` | The exact proot source the binaries were built from (GPL-2.0). |
 | `talloc-source-<version>.tar.gz` | The exact talloc source linked into proot (LGPL-3.0). |
 | `debian-packages-<abi>.txt` | Every Debian package in the base layer, with its version. |
+| `debian-packages-<abi>-desktop.txt` | Every Debian package in the desktop base layer, with its version. |
 
 `<abi>` is `arm64-v8a` or `x86_64`, the Android ABI names.
 
@@ -769,13 +773,25 @@ Everything runs in [`.github/workflows/build-runtime.yml`](.github/workflows/bui
    `strace` and passwordless `sudo` exist (they do on GitHub runners), counts the path system
    calls of one start of each natively. These results are in the job summary and the release
    notes. The token is masked in the log. A failure anywhere stops the build before any
-   release is created.
+   release is created. With `DESKTOP=1` it also runs the headless desktop smoke test
+   (`scripts/desktop-tests/run.sh`): it checks the desktop binaries, Breeze index/SVG files,
+   fonts and `libqsvgicon.so`, generates the 8-byte VncAuth password with `tigervncpasswd -f`,
+   starts `Xtigervnc :1` on `127.0.0.1:5901` with no render node, verifies the RFB 003.008
+   handshake offers only VncAuth (via Node `scripts/desktop-tests/rfb.mjs`), then starts
+   `startlxqt` with no session bus and requires it to launch `dbus-launch` itself, to keep
+   `lxqt-session`/`openbox`/`lxqt-panel` alive and to answer `org.freedesktop.DBus.GetId` via
+   `dbus-send`. The result is the `desktop` field of `smoke-<abi>.json`; its transcript and
+   per-process logs are uploaded with the smoke logs.
 5. **Release**: `scripts/assemble-release.py` writes `manifest.json` and the notes,
    `scripts/sign-manifest.sh` signs it with the `RUNTIME_SIGNING_KEY` secret (and checks the
    signature against the committed public key), writes `SHA256SUMS.txt`, and the job creates
    the GitHub release. Before writing the manifest, the assembler downloads the manifest of
    the previous published release and fails the build if any layer has the same `id` as the
    same layer there but a different `sha256`. It also writes the optional `previous` field,
+   requires the desktop `smoke-<abi>.json` with every `desktop` result true, requires the desktop
+   `baseId` to end in `-desktop` with the same Debian snapshot and pnpm version as the minimal
+   build, and checks that every package in `DESKTOP_PACKAGES` is in the published
+   `debian-packages-<abi>-desktop.txt`,
    keeps `sequence` above the previous one, and puts what changed (harness, Node.js, base) and
    the per-architecture download sizes into the release notes. The job then downloads the
    published release without a token and verifies it again.
