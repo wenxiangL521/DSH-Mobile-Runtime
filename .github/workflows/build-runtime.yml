@@ -142,10 +142,24 @@ jobs:
         include:
           - abi: arm64-v8a
             runner: ubuntu-24.04-arm
+            desktop: "0"
+            variant: arm64-v8a
+          - abi: arm64-v8a
+            runner: ubuntu-24.04-arm
+            desktop: "1"
+            variant: arm64-v8a-desktop
           - abi: x86_64
             runner: ubuntu-24.04
+            desktop: "0"
+            variant: x86_64
+          - abi: x86_64
+            runner: ubuntu-24.04
+            desktop: "1"
+            variant: x86_64-desktop
     env:
       ABI: ${{ matrix.abi }}
+      DESKTOP: ${{ matrix.desktop }}
+      VARIANT: ${{ matrix.variant }}
       HARNESS_VERSION: ${{ needs.prepare.outputs.harness_version }}
       RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
       # The pinned Node.js, or a newer 24.x when the harness asks for one (see scripts/node-engine.mjs).
@@ -173,50 +187,50 @@ jobs:
           mkdir -p "$RUNNER_TEMP/layers-work"
           docker run --rm --privileged \
             -v "$PWD:/src" -v "$RUNNER_TEMP/layers-work:/work" -w /src \
-            -e HARNESS_VERSION -e RELEASE_ID -e NODE_VERSION \
-            debian:trixie bash scripts/build-layers.sh "$ABI" "out/layers-$ABI"
+            -e HARNESS_VERSION -e RELEASE_ID -e NODE_VERSION -e DESKTOP \
+            debian:trixie bash scripts/build-layers.sh "$ABI" "out/layers-$VARIANT"
           sudo chown -R "$(id -u):$(id -g)" out
           sudo rm -rf "$RUNNER_TEMP/layers-work"
       - name: Smoke test under proot
         run: |
-          WORK="$RUNNER_TEMP/smoke" bash scripts/smoke-test.sh "$ABI" "out/layers-$ABI" "$RUNNER_TEMP/proot-linux" \
-            "out/layers-$ABI/smoke-$ABI.json"
+          WORK="$RUNNER_TEMP/smoke-$VARIANT" bash scripts/smoke-test.sh "$ABI" "out/layers-$VARIANT" "$RUNNER_TEMP/proot-linux" \
+            "out/layers-$VARIANT/smoke-$ABI.json"
       - name: Summary
         if: always()
         run: |
           {
-            echo "### $ABI"
-            if [ -f "out/layers-$ABI/smoke-$ABI.json" ]; then
+            echo "### $VARIANT"
+            if [ -f "out/layers-$VARIANT/smoke-$ABI.json" ]; then
               echo
               echo "| Start to readiness (proot, median of 3) | Pack on | Pack off | Path syscalls on / off |"
               echo "|---|---|---|---|"
-              jq -r '.modulePack | "| first start after extraction: \(.packOn.startSeconds[0]) s | \(.packOn.medianSeconds) s | \(.packOff.medianSeconds) s | \(.packOn.pathSyscalls // "n/a") / \(.packOff.pathSyscalls // "n/a") |"' "out/layers-$ABI/smoke-$ABI.json"
+              jq -r '.modulePack | "| first start after extraction: \(.packOn.startSeconds[0]) s | \(.packOn.medianSeconds) s | \(.packOff.medianSeconds) s | \(.packOn.pathSyscalls // "n/a") / \(.packOff.pathSyscalls // "n/a") |"' "out/layers-$VARIANT/smoke-$ABI.json"
               echo
-              jq -r '.modulePack | "Same JSON for \(.callsCompared) calls pack on vs off: \(.responsesIdenticalOnVsOff); degraded-pack cases passed: \(.degradedCasesPassed); module outside /opt/dsh read from disk: \(.outsideTreeModuleFromDisk)."' "out/layers-$ABI/smoke-$ABI.json"
+              jq -r '.modulePack | "Same JSON for \(.callsCompared) calls pack on vs off: \(.responsesIdenticalOnVsOff); degraded-pack cases passed: \(.degradedCasesPassed); module outside /opt/dsh read from disk: \(.outsideTreeModuleFromDisk)."' "out/layers-$VARIANT/smoke-$ABI.json"
               echo
-              jq -r '.shellPermissions | "Shell permissions: \(.scenariosPassed) scenarios passed in \(.harnessStarts) harness starts, \(.failClosedVariants) fail-closed variants; presets reported by the harness: \(.catalog.ids | join(", "))."' "out/layers-$ABI/smoke-$ABI.json"
+              jq -r '.shellPermissions | "Shell permissions: \(.scenariosPassed) scenarios passed in \(.harnessStarts) harness starts, \(.failClosedVariants) fail-closed variants; presets reported by the harness: \(.catalog.ids | join(", "))."' "out/layers-$VARIANT/smoke-$ABI.json"
             fi
-            if [ -f "out/layers-$ABI/layers-$ABI.json" ]; then
+            if [ -f "out/layers-$VARIANT/layers-$ABI.json" ]; then
               echo
-              jq -r '"Dedupe: \(.dedupe.linkedCopies) copies became symlinks, \(.dedupe.filesSaved) files and \(.dedupe.bytesSaved / 1048576 | floor) MiB saved (installed tree: \(.dedupe.harnessFilesInstalled) files, \(.dedupe.harnessBytesInstalled / 1048576 | floor) MiB). Module pack: \(.modulePack.packBytes / 1048576 | floor) MiB, \(.modulePack.modules) modules, build \(.modulePack.buildId)."' "out/layers-$ABI/layers-$ABI.json"
+              jq -r '"Dedupe: \(.dedupe.linkedCopies) copies became symlinks, \(.dedupe.filesSaved) files and \(.dedupe.bytesSaved / 1048576 | floor) MiB saved (installed tree: \(.dedupe.harnessFilesInstalled) files, \(.dedupe.harnessBytesInstalled / 1048576 | floor) MiB). Module pack: \(.modulePack.packBytes / 1048576 | floor) MiB, \(.modulePack.modules) modules, build \(.modulePack.buildId)."' "out/layers-$VARIANT/layers-$ABI.json"
             fi
-            [ -f "out/layers-$ABI/layers-$ABI.json" ] && { echo '```json'; jq '{base: (.base | del(.stats)), harness: (.harness | del(.stats)), dedupe: (.dedupe | del(.groups)), modulePack, prune, alignment}' "out/layers-$ABI/layers-$ABI.json"; echo '```'; }
-            [ -f "out/layers-$ABI/smoke-$ABI.json" ] && { echo '```json'; cat "out/layers-$ABI/smoke-$ABI.json"; echo '```'; }
+            [ -f "out/layers-$VARIANT/layers-$ABI.json" ] && { echo '```json'; jq '{base: (.base | del(.stats)), harness: (.harness | del(.stats)), dedupe: (.dedupe | del(.groups)), modulePack, prune, alignment}' "out/layers-$VARIANT/layers-$ABI.json"; echo '```'; }
+            [ -f "out/layers-$VARIANT/smoke-$ABI.json" ] && { echo '```json'; cat "out/layers-$VARIANT/smoke-$ABI.json"; echo '```'; }
           } >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         with:
-          name: layers-${{ matrix.abi }}
-          path: out/layers-${{ matrix.abi }}
+          name: layers-${{ matrix.variant }}
+          path: out/layers-${{ matrix.variant }}
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: smoke-logs-${{ matrix.abi }}
+          name: smoke-logs-${{ matrix.variant }}
           path: |
-            ${{ runner.temp }}/smoke/guest-checks.txt
-            ${{ runner.temp }}/smoke/harness-redacted.log
-            ${{ runner.temp }}/smoke/shell-*.txt
+            ${{ runner.temp }}/smoke-${{ matrix.variant }}/guest-checks.txt
+            ${{ runner.temp }}/smoke-${{ matrix.variant }}/harness-redacted.log
+            ${{ runner.temp }}/smoke-${{ matrix.variant }}/shell-*.txt
           if-no-files-found: ignore
 
   release:
@@ -326,7 +340,7 @@ jobs:
           done
           sha256sum -c SHA256SUMS.txt
           # Every file the manifest names must be in SHA256SUMS.txt with the same hash and size.
-          jq -r '[.archs[] | (.proot[], .layers[])] + .proot.sources | .[] | "\(.sha256)  \(.file) \(.size)"' manifest.json | while read -r h f size; do
+          jq -r '[.archs[] | (.proot[], .layers[], .desktopBase?)] + .proot.sources | .[] | select(. != null) | "\(.sha256)  \(.file) \(.size)"' manifest.json | while read -r h f size; do
             grep -q "^$h  $f\$" SHA256SUMS.txt || { echo "$f: hash in manifest.json is not in SHA256SUMS.txt"; exit 1; }
             [ "$(stat -c %s "$f")" = "$size" ] || { echo "$f: size differs from the manifest"; exit 1; }
           done

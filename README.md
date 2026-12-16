@@ -15,12 +15,15 @@ GitHub Actions in this repository and published only as GitHub release assets.
 
 ## Optional LXQt desktop
 
-Our fork also ships a lightweight local desktop in the base layer so DSH Mobile can show it
-with its built-in RFB (VNC) client: **LXQt 2** (`lxqt-core`, `openbox`), **TigerVNC**
-(`Xtigervnc`, `tigervncpasswd`), **dbus-x11** and fonts (`fonts-dejavu-core`,
-`fonts-wqy-zenhei`). The App installs these packages on demand when the installed runtime
-predates them, starts `Xtigervnc` bound to `127.0.0.1:5901` with VNC password authentication
-and runs `startlxqt` without systemd (App-managed process group, optional chroot launch).
+Our fork builds four layer variants: **arm64-v8a** and **x86_64**, each with and without the
+optional LXQt desktop. The minimal base keeps the upstream Debian packages; the desktop base
+variant adds **LXQt 2** (`lxqt-core`, `openbox`), **TigerVNC** (`tigervnc-standalone-server`,
+`tigervnc-tools`), `dbus`/`dbus-x11` and fonts (`fonts-dejavu-core`, `fonts-wqy-zenhei`).
+The manifest lists the desktop base as `desktopBase` under each architecture; DSH Mobile
+selects it with the "Download desktop runtime" switch. The App can also install the same
+packages on demand in an older minimal runtime, starts `Xtigervnc` bound to `127.0.0.1:5901`
+with VNC password authentication and runs `startlxqt` without systemd (App-managed process
+group, optional chroot launch).
 
 ## Release assets
 

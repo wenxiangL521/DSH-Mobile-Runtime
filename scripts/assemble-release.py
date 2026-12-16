@@ -59,7 +59,8 @@ def check_against_previous(archs, prev_path):
     prev = json.load(open(prev_path))
     bad = []
     for abi, arch in archs.items():
-        old = {l["name"]: l for l in prev.get("archs", {}).get(abi, {}).get("layers", [])}
+        old_arch = prev.get("archs", {}).get(abi, {})
+        old = {l["name"]: l for l in old_arch.get("layers", [])}
         for l in arch["layers"]:
             o = old.get(l["name"])
             if o is None:
@@ -69,6 +70,9 @@ def check_against_previous(archs, prev_path):
                   f"{'identical archive' if same_hash else 'archive changed'}")
             if same_id and not same_hash:
                 bad.append(f"{abi} {l['name']}: id {l['id']} unchanged but sha256 {o['sha256']} -> {l['sha256']}")
+        old_d, new_d = old_arch.get("desktopBase"), arch.get("desktopBase")
+        if old_d and new_d and old_d["id"] == new_d["id"] and old_d["sha256"] != new_d["sha256"]:
+            bad.append(f"{abi} desktopBase: id {new_d['id']} unchanged but sha256 {old_d['sha256']} -> {new_d['sha256']}")
     if bad:
         raise SystemExit("layer id reused for different content:\n  " + "\n  ".join(bad))
 
@@ -143,6 +147,8 @@ def change_notes(prev, manifest, archs):
                          " (rebuilt with the same versions, so the archive bytes differ)."))
         else:
             lines.append("- Base layer (Debian, Node.js and pnpm): unchanged. Apps that already have it do not download it again.")
+        if any("desktopBase" in archs[abi] for abi in ABIS):
+            lines.append("- Desktop base variant (LXQt, TigerVNC and fonts): optional `desktopBase` base layer per architecture for the App's desktop page.")
         p0, p1 = prev["proot"]["commit"], cur["proot"]["commit"]
         lines.append(f"- proot: {p0[:12]} to {p1[:12]}." if p0 != p1 else f"- proot: unchanged ({p1[:12]}).")
         lines += [f"- Rollback: the manifest's `previous` field points at `{pid}` (harness {h0}). "
@@ -183,11 +189,17 @@ def main():
     pinfo = json.load(open(os.path.join(pa, "proot-android.json")))
     sources = [asset(os.path.join(pa, f), a.out) for f in sorted(os.listdir(pa)) if f.endswith(".tar.gz")]
 
-    archs, layer_docs, smoke = {}, {}, {}
+    archs, layer_docs, desktop_docs, smoke = {}, {}, {}, {}
     for abi in ABIS:
         d = os.path.join(art, f"layers-{abi}")
         doc = json.load(open(os.path.join(d, f"layers-{abi}.json")))
         layer_docs[abi] = doc
+        dd = os.path.join(art, f"layers-{abi}-desktop")
+        ddoc = json.load(open(os.path.join(dd, f"layers-{abi}.json")))
+        desktop_docs[abi] = ddoc
+        assert ddoc["abi"] == abi and ddoc["debianArch"] == doc["debianArch"], f"{abi}: desktop build ABI"
+        assert ddoc["harnessVersion"] == doc["harnessVersion"] and ddoc["nodeVersion"] == doc["nodeVersion"], \
+            f"{abi}: desktop build versions differ"
         smoke[abi] = json.load(open(os.path.join(d, f"smoke-{abi}.json")))
         # The smoke test already stops the build on a failure; this makes the release itself refuse too.
         m = smoke[abi]["modulePack"]
@@ -221,6 +233,20 @@ def main():
                 entry["dedupe"] = {"copiesLinked": dd["linkedCopies"], "filesSaved": dd["filesSaved"], "bytesSaved": dd["bytesSaved"]}
             layers.append(entry)
         archs[abi] = {"debianArch": doc["debianArch"], "proot": proot, "layers": layers}
+        db = ddoc["base"]
+        dsrc = os.path.join(dd, db["file"])
+        dname = f"dsh-runtime-base-{abi}-desktop.tar.zst"
+        ddst = os.path.join(a.out, dname)
+        shutil.copy2(dsrc, ddst)
+        dsha = sha256(ddst)
+        assert dsha == db["sha256"], f"{dname} changed between build and release"
+        archs[abi]["desktopBase"] = {
+            "file": dname, "size": os.path.getsize(ddst), "sha256": dsha,
+            "name": "base", "id": f"{db['id']}-{dsha[:ID_HASH_LEN]}",
+            "compression": "zstd", "zstdWindowLog": 27, "format": "tar (GNU)",
+            "unpackedSize": db["unpackedSize"], "entries": db["entries"],
+            "owns": ["/"], "excludes": HARNESS_PATHS,
+        }
         for extra in (f"debian-packages-{abi}.txt",):
             shutil.copy2(os.path.join(d, extra), os.path.join(a.out, extra))
 

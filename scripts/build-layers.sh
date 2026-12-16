@@ -5,6 +5,7 @@
 # Usage: build-layers.sh <abi: arm64-v8a|x86_64> <out-dir>
 # Env:   HARNESS_VERSION (exact npm version), RELEASE_ID
 #        NODE_VERSION / DEBIAN_SNAPSHOT override the pins in versions.env when set.
+#        DESKTOP=1 builds the optional base layer with LXQt, TigerVNC and fonts.
 #
 # Output (in <out-dir>):
 #   dsh-runtime-base-<abi>.tar.zst, dsh-runtime-harness-<abi>.tar.zst
@@ -22,6 +23,7 @@ NODE_VERSION=${_node_override:-$NODE_VERSION}
 DEBIAN_SNAPSHOT=${_snapshot_override:-$DEBIAN_SNAPSHOT}
 HARNESS_VERSION=${HARNESS_VERSION:?set HARNESS_VERSION}
 RELEASE_ID=${RELEASE_ID:?set RELEASE_ID}
+DESKTOP=${DESKTOP:-0}
 
 case $ABI in
   arm64-v8a) DEBARCH=arm64; NODEARCH=arm64; MACHINE=aarch64; STRICT=--strict ;;
@@ -34,6 +36,11 @@ esac
 SOURCE_DATE_EPOCH=$(date -u -d "$(echo "$DEBIAN_SNAPSHOT" | sed -E 's/^(....)(..)(..)T(..)(..)(..)Z$/\1-\2-\3 \4:\5:\6/')" +%s)
 export SOURCE_DATE_EPOCH
 BASE_ID="$DEBIAN_SUITE-$DEBIAN_SNAPSHOT-node$NODE_VERSION-r$BASE_REVISION"
+INCLUDE_PACKAGES="$DEBIAN_PACKAGES"
+if [ "$DESKTOP" = "1" ]; then
+  BASE_ID="$BASE_ID-desktop"
+  INCLUDE_PACKAGES="$INCLUDE_PACKAGES,$DESKTOP_PACKAGES"
+fi
 WORK=/work/$ABI
 R=$WORK/rootfs
 rm -rf "$WORK"; mkdir -p "$WORK" "$OUT"
@@ -50,7 +57,7 @@ apt-get install -y -qq --no-install-recommends mmdebstrap ca-certificates curl x
 log "debian $DEBIAN_SUITE ($DEBARCH) from snapshot $DEBIAN_SNAPSHOT"
 SNAP=https://snapshot.debian.org/archive
 mmdebstrap --mode=root --variant=minbase --arch="$DEBARCH" --format=directory \
-  --include="$DEBIAN_PACKAGES" \
+  --include="$INCLUDE_PACKAGES" \
   --aptopt='Acquire::Check-Valid-Until "false"' \
   --aptopt='Acquire::Retries "8"' \
   --aptopt='Acquire::http::Timeout "120"' \
