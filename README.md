@@ -98,7 +98,7 @@ reproducible and new security/point-release packages are picked up deliberately.
 `<abi>` is `arm64-v8a` or `x86_64`, the Android ABI names.
 
 The latest release is always at
-`https://github.com/sorsama/dsh-mobile-runtime/releases/latest/download/manifest.json`.
+`https://github.com/wenxiangL521/DSH-Mobile-Runtime/releases/latest/download/manifest.json`.
 Asset URLs are `assetBaseUrl` from the manifest plus the file name.
 
 ## What is inside the unpacked root file system
@@ -236,18 +236,18 @@ The next scheduled run tries again. A manual run opens an issue only if you tick
 
 ```sh
 # a rebuild of the version npm calls latest (new release id, same harness)
-gh workflow run build-runtime.yml --repo sorsama/dsh-mobile-runtime -f rebuild=true
+gh workflow run build-runtime.yml --repo wenxiangL521/DSH-Mobile-Runtime -f rebuild=true
 # a specific harness version
-gh workflow run build-runtime.yml --repo sorsama/dsh-mobile-runtime -f harness_version=0.2.2-rc.1 -f rebuild=true
+gh workflow run build-runtime.yml --repo wenxiangL521/DSH-Mobile-Runtime -f harness_version=0.2.2-rc.1 -f rebuild=true
 # everything except publishing
-gh workflow run build-runtime.yml --repo sorsama/dsh-mobile-runtime -f dry_run=true
+gh workflow run build-runtime.yml --repo wenxiangL521/DSH-Mobile-Runtime -f dry_run=true
 ```
 
 **Stopping automatic releases.** Set the repository variable `RUNTIME_AUTO_RELEASE` to `off`:
 
 ```sh
-gh variable set RUNTIME_AUTO_RELEASE --body off --repo sorsama/dsh-mobile-runtime
-gh variable delete RUNTIME_AUTO_RELEASE --repo sorsama/dsh-mobile-runtime   # back on
+gh variable set RUNTIME_AUTO_RELEASE --body off --repo wenxiangL521/DSH-Mobile-Runtime
+gh variable delete RUNTIME_AUTO_RELEASE --repo wenxiangL521/DSH-Mobile-Runtime   # back on
 ```
 
 While it is `off` the scheduled run starts, says so in its summary and ends; manual runs still
@@ -263,7 +263,7 @@ repository activity; if that happens, enable the workflow again in the Actions t
   "releaseId": "2026.11.14-3",
   "harnessVersion": "0.2.2-rc.1",
   "sequence": 1794682933,
-  "manifestUrl": "https://github.com/sorsama/dsh-mobile-runtime/releases/download/2026.11.14-3/manifest.json"
+  "manifestUrl": "https://github.com/wenxiangL521/DSH-Mobile-Runtime/releases/download/2026.11.14-3/manifest.json"
 }
 ```
 
@@ -887,7 +887,7 @@ Releases normally happen by themselves (see "How updates reach the app"). To sta
 run **Build runtime** from the Actions tab, or:
 
 ```sh
-gh workflow run build-runtime.yml --repo sorsama/dsh-mobile-runtime \
+gh workflow run build-runtime.yml --repo wenxiangL521/DSH-Mobile-Runtime \
   -f harness_version=latest -f rebuild=true -f min_app_version=0.22.0
 ```
 
