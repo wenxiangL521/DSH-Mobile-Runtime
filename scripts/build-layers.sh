@@ -62,6 +62,7 @@ mmdebstrap --mode=root --variant=minbase --arch="$DEBARCH" --format=directory \
   --aptopt='Acquire::Retries "8"' \
   --aptopt='Acquire::http::Timeout "120"' \
   --aptopt='Acquire::https::Timeout "120"' \
+  --aptopt='APT::Install-Recommends "false"' \
   --dpkgopt='path-exclude=/usr/share/man/*' \
   --dpkgopt='path-exclude=/usr/share/info/*' \
   --dpkgopt='path-exclude=/usr/share/lintian/*' \
