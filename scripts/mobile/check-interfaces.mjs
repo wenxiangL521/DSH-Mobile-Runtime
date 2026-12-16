@@ -10,7 +10,7 @@
 // and stops the build, so a release never ships presets that silently do not work, or a gate that
 // silently is not there. The smoke test then proves the behaviour itself; this check only turns the
 // most likely breakages into a message that says what to fix.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const root = process.argv[2];
@@ -31,7 +31,15 @@ need(row('approval') === '@deepseek-ai/dsh-user-approval', 'dsh-base has no row 
 need(/workspace-write/.test(base) && /danger-full-access/.test(base), 'dsh-base no longer mentions the modes workspace-write and danger-full-access');
 
 // 2. The per-call gate and how an ask is answered.
-const pipeline = read('dsh-tools/lib/pipeline.js');
+// 0.3.0 bundles the pipeline implementation into lib/shared-*.js and leaves lib/pipeline.js as a
+// re-export, so search every emitted JS file of dsh-tools rather than one filename.
+const readJs = (rel) => {
+  try {
+    const dir = `${nm}/${rel}/lib`;
+    return readdirSync(dir).filter(f => f.endsWith('.js')).map(f => readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
+  } catch { return ''; }
+};
+const pipeline = readJs('dsh-tools');
 need(pipeline.includes('"tools/pre-execute"'), 'dsh-tools no longer runs the waterfall `tools/pre-execute` before a tool call (the gate of Ask before commands)');
 need(pipeline.includes('serviceAsk') && pipeline.includes('"allowed-once"'), 'dsh-tools no longer resolves an `ask` decision through the approval service with the outcome "allowed-once"');
 need(/kind === "ask"/.test(pipeline) && /kind: "deny"/.test(pipeline), 'dsh-tools no longer knows the pre-execute decisions `ask` and `deny`');
@@ -45,7 +53,7 @@ need(/decision\.kind === "cancel"/.test(pipeline), 'dsh-tools no longer knows th
 const denialInfoRead = /decision\.kind === "deny" \? decision\.info/.test(pipeline)
   || (/const denial = decision\.kind === "allow" \? this\.tools\.checkGuards\(exec\) : decision;/.test(pipeline)
     && /const \{ reason: denialReason, info: denialInfo \} = denial;/.test(pipeline));
-need(denialInfoRead && /error: \{\s*message: denialReason,[\s\S]{0,80}info: denialInfo/.test(pipeline), 'dsh-tools no longer carries the `info` of a pre-execute denial into the tool error (the codes of the gate travel there)');
+need(denialInfoRead && /error: \{\s*message: denialReason,[\s\S]{0,300}info: denialInfo/.test(pipeline), 'dsh-tools no longer carries the `info` of a pre-execute denial into the tool error (the codes of the gate travel there)');
 
 // 3. The service classes the gate reads.
 const load = async (rel) => import(pathToFileURL(`${nm}/${rel}`).href);
@@ -65,7 +73,7 @@ try {
   const Sandbox = (await load('dsh-sandbox-policy/lib/index.js')).SandboxPolicyService;
   need(typeof Sandbox?.prototype?.resolve === 'function', 'the sandbox policy service has no method resolve()');
 } catch (error) { need(false, `dsh-sandbox-policy cannot be imported: ${error.message}`); }
-need(/get\(id\) \{\s*return this\.store\.get\(id\)\?\.session;/.test(read('dsh-session/lib/index.js')), 'the session store no longer has get(id) that returns the live session (the gate finds the parent of a subagent with it)');
+need(/get\(id\) \{\s*return this\.store\.get\(id\)\?\.session;/.test(readJs('dsh-session-store')), 'the session store no longer has get(id) that returns the live session (the gate finds the parent of a subagent with it)');
 need(read('dsh-session/lib/index.js').includes('parentSession'), 'session headers no longer carry `parentSession` (the gate finds the session that started a subagent with it)');
 need(read('dsh-subagent/lib/index.js').includes('"delegation"'), 'dsh-subagent no longer marks the policy it hands to a child as a delegation');
 
