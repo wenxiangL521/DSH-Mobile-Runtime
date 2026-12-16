@@ -228,9 +228,9 @@ def main():
                 entry["excludes"] = HARNESS_PATHS
             else:
                 # Optional extra fields (unknown fields must be ignored by the app).
-                mp, dd = doc["modulePack"], doc["dedupe"]
+                mp, dedupe = doc["modulePack"], doc["dedupe"]
                 entry["modulePack"] = {"buildId": mp["buildId"], "packBytes": mp["packBytes"], "modules": mp["modules"]}
-                entry["dedupe"] = {"copiesLinked": dd["linkedCopies"], "filesSaved": dd["filesSaved"], "bytesSaved": dd["bytesSaved"]}
+                entry["dedupe"] = {"copiesLinked": dedupe["linkedCopies"], "filesSaved": dedupe["filesSaved"], "bytesSaved": dedupe["bytesSaved"]}
             layers.append(entry)
         archs[abi] = {"debianArch": doc["debianArch"], "proot": proot, "layers": layers}
         db = ddoc["base"]
