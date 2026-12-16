@@ -185,6 +185,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/layers-work"
+          # Docker Hub anonymous pulls can fail on hosted runners; the public GCR mirror serves
+          # the same official debian:trixie image without credentials.
+          docker pull mirror.gcr.io/library/debian:trixie
+          docker tag mirror.gcr.io/library/debian:trixie debian:trixie
           docker run --rm --privileged \
             -v "$PWD:/src" -v "$RUNNER_TEMP/layers-work:/work" -w /src \
             -e HARNESS_VERSION -e RELEASE_ID -e NODE_VERSION -e DESKTOP \
