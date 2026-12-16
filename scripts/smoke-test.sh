@@ -495,6 +495,8 @@ if [ "$DESKTOP" = "1" ]; then
   if ! ( GUEST_ENV=; proot_run "exec timeout --signal=TERM --kill-after=10 240 bash /tmp/desktop-tests/run.sh /tmp/desktop-tests/result.json" ) > "$WORK/desktop-smoke.txt" 2>&1; then
     echo "--- desktop smoke output"; tail -80 "$WORK/desktop-smoke.txt"
     echo "--- desktop logs"
+    mkdir -p "$WORK/desktop-logs"
+    cp -a "$R/tmp/desktop-tests/logs/." "$WORK/desktop-logs/" 2>/dev/null || true
     for f in "$R"/tmp/desktop-tests/logs/*; do
       if [ -f "$f" ]; then echo "--- $(basename "$f")"; tail -80 "$f"; fi
     done

@@ -34,6 +34,14 @@ chmod 700 "$RUNTIME_DIR"
 mkdir -p /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix 2>/dev/null || true
 rm -f /tmp/.X11-unix/X"$DISPLAY_NUM" /tmp/.X"$DISPLAY_NUM"-lock
+# Match the App's run bind: D-Bus needs a 32-hex machine-id.
+if [ ! -s /etc/machine-id ]; then
+  printf '0123456789abcdef0123456789abcdef\n' > /etc/machine-id 2>/dev/null || true
+fi
+mkdir -p /var/lib/dbus 2>/dev/null || true
+if [ ! -s /var/lib/dbus/machine-id ]; then
+  cp /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
+fi
 : > "$LOGS/xtigervnc.log"
 : > "$LOGS/lxqt.log"
 : > "$LOGS/rfb.log"
@@ -247,6 +255,10 @@ done
 log "checking that startlxqt launched dbus-launch"
 DBUS_LAUNCH_ARGS=$(cat "$MARKER")
 [ -n "$DBUS_LAUNCH_ARGS" ] || fail "startlxqt did not invoke dbus-launch"
+case "$DBUS_LAUNCH_ARGS" in
+  *--sh-syntax*--exit-with-session*) ;;
+  *) fail "startlxqt called dbus-launch without --sh-syntax --exit-with-session: $DBUS_LAUNCH_ARGS" ;;
+esac
 printf '  dbus-launch args: %s\n' "$DBUS_LAUNCH_ARGS"
 printf '  session bus: %s\n' "$BUS_ADDRESS"
 
