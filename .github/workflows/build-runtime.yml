@@ -294,6 +294,14 @@ jobs:
               jq '{feature, id, file, size, sha256, requiresBase, entries, unpackedSize, diff: (.diff | del(.deleted, .addedPackages, .removedPackages, .changedPackages))}' "out/features-$ABI/features-$ABI.json"
               echo '```'
             fi
+            if [ -f "out/features-$ABI/feature-smoke-$ABI.json" ]; then
+              echo
+              echo "Desktop feature smoke on minimal base + feature archive:"
+              echo
+              echo '```json'
+              jq '{abi, baseId, featureId, requiresBase, passed, desktop}' "out/features-$ABI/feature-smoke-$ABI.json"
+              echo '```'
+            fi
           } >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         with:
@@ -301,6 +309,15 @@ jobs:
           path: out/features-${{ matrix.abi }}
           compression-level: 0
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: feature-smoke-logs-${{ matrix.abi }}
+          path: |
+            out/features-${{ matrix.abi }}/feature-smoke-${{ matrix.abi }}.json
+            out/features-${{ matrix.abi }}/feature-smoke-${{ matrix.abi }}.txt
+            out/features-${{ matrix.abi }}/feature-smoke-logs-${{ matrix.abi }}/*
+          if-no-files-found: ignore
 
   release:
     name: Manifest and release

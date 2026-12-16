@@ -16,6 +16,11 @@
 #   dsh-runtime-feature-desktop-<abi>.tar.zst   incremental overlay (GNU tar, zstd)
 #   features-<abi>.json                         layer metadata, diff, alignment, round-trip
 #   debian-packages-<abi>-desktop-feature.txt   full package list after the feature install
+#   feature-smoke-<abi>.json                    headless desktop smoke result on the
+#                                               minimal base + feature archive combination
+#   feature-smoke-<abi>.txt                     smoke transcript
+#   feature-smoke-logs-<abi>/                   xtigervnc, lxqt, rfb and dbus logs
+# Set FEATURE_SMOKE=0 to skip the headless smoke test (release assembly requires its result).
 #
 # Destructive only inside /work: unpacks the minimal base there, installs packages in
 # a chroot, restores reserved files, packs the diff and re-applies the overlay to a
@@ -324,4 +329,10 @@ json.dump(doc, open(os.path.join(out, f"features-{abi}.json"), "w"), indent=2)
 print(json.dumps({k: doc[k] for k in ("feature", "id", "file", "size", "sha256", "entries", "unpackedSize", "requiresBase")}, indent=2))
 EOF
 cat "$OUT/features-$ABI.json"
+if [ "${FEATURE_SMOKE:-1}" = "1" ]; then
+  log "headless desktop smoke on the minimal base + final feature archive combination"
+  FEATURE_SMOKE_WORK="$WORK/smoke" bash "$HERE/desktop-tests/feature-smoke.sh" "$ABI" "$MIN_DIR" "$OUT" "$OUT"
+else
+  log "headless desktop smoke skipped (FEATURE_SMOKE=$FEATURE_SMOKE)"
+fi
 log "done"

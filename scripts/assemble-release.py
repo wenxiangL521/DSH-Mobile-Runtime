@@ -335,6 +335,30 @@ def main():
             feature_layer_id = f"{fdoc['name']}-{fentry['sha256'][:ID_HASH_LEN]}"
             assert fdoc.get("id") == feature_layer_id, \
                 f"{abi}: feature layer id {fdoc.get('id')!r} != {feature_layer_id!r}"
+            fs_path = os.path.join(feat_dir, f"feature-smoke-{abi}.json")
+            assert os.path.isfile(fs_path), f"{abi}: desktop feature smoke result missing ({fs_path})"
+            fs = json.load(open(fs_path))
+            assert fs.get("abi") == abi, f"{abi}: feature smoke ran another ABI"
+            assert fs.get("feature") == "desktop", f"{abi}: feature smoke is for another feature"
+            assert fs.get("ran") is True and fs.get("passed") is True, f"{abi}: feature smoke did not pass"
+            assert fs.get("featureId") == feature_layer_id, \
+                f"{abi}: feature smoke tested feature {fs.get('featureId')!r}, not {feature_layer_id!r}"
+            assert fs.get("requiresBase") == minimal_base_id, \
+                f"{abi}: feature smoke requiresBase {fs.get('requiresBase')!r} != {minimal_base_id!r}"
+            assert fs.get("baseId") == doc["base"]["id"], \
+                f"{abi}: feature smoke baseId {fs.get('baseId')!r} != {doc['base']['id']!r}"
+            fs_f = fs.get("featureArchive") or {}
+            fs_b = fs.get("baseArchive") or {}
+            assert fs_f.get("sha256") == fentry["sha256"], \
+                f"{abi}: feature smoke tested another feature archive ({fs_f.get('sha256')!r})"
+            assert fs_b.get("sha256") == doc["base"]["sha256"], \
+                f"{abi}: feature smoke tested another minimal base ({fs_b.get('sha256')!r})"
+            fs_desk = fs.get("desktop")
+            assert isinstance(fs_desk, dict) and fs_desk, f"{abi}: feature smoke result has no desktop field"
+            fs_missing = sorted(DESKTOP_SMOKE_KEYS - set(fs_desk))
+            assert not fs_missing, f"{abi}: feature smoke result lacks {fs_missing}"
+            fs_failed = sorted(k for k, v in fs_desk.items() if v is not True)
+            assert not fs_failed, f"{abi}: feature smoke checks are not all true: {fs_failed}"
             owns = fdoc.get("owns")
             excludes = fdoc.get("excludes")
             assert isinstance(owns, list) and owns and all(isinstance(p, str) and p.startswith("/") for p in owns), \

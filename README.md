@@ -63,6 +63,13 @@ desktop packages on the pinned snapshot do not delete files today, and the round
 verifies every other path. The `features-<abi>` CI artifact also holds
 `debian-packages-<abi>-desktop-feature.txt`, the full package list after installing the
 feature in the same `package version` format as the other package lists.
+CI also runs a headless desktop smoke test (`scripts/desktop-tests/feature-smoke.sh`) on a
+fresh extraction of the minimal base archive with the final feature archive unpacked over
+it (the app's install order), inside a privileged chroot with `/proc`, `/sys` and `/dev`
+mounted: the same `scripts/desktop-tests/run.sh` checks as the desktop base smoke test.
+Its result is `feature-smoke-<abi>.json`, with the transcript in
+`feature-smoke-<abi>.txt` and the process logs in `feature-smoke-logs-<abi>/`, all part of
+the `features-<abi>` CI artifact (the feature archive itself is only read).
 
 The Debian base is not built from live `deb.debian.org`; it uses a dated snapshot of the
 **stable** `trixie` suite (plus `trixie-updates` and `trixie-security`). The snapshot date is
@@ -806,7 +813,10 @@ Everything runs in [`.github/workflows/build-runtime.yml`](.github/workflows/bui
    checks arm64 ELF alignment, and re-applies the packed overlay to a fresh copy of the
    minimal base to prove the resulting tree equals the installed tree. It writes
    `dsh-runtime-feature-desktop-<abi>.tar.zst`, `features-<abi>.json` and
-   `debian-packages-<abi>-desktop-feature.txt` to the `features-<abi>` artifact.
+   `debian-packages-<abi>-desktop-feature.txt` to the `features-<abi>` artifact, then
+   unpacks the minimal base and feature archives into a fresh chroot tree and runs the
+   headless desktop smoke test (`scripts/desktop-tests/feature-smoke.sh`), writing
+   `feature-smoke-<abi>.json`/`.txt` and `feature-smoke-logs-<abi>/` alongside them.
 4. **Pruning** (`scripts/prune.py`) only removes directories named for another OS or another
    CPU architecture (such as `prebuilds/win32-x64` or `prebuilds/linux-arm64` on x86_64) that
    hold native binaries and no JavaScript or package files. Every removal and its size is in
@@ -857,8 +867,10 @@ Everything runs in [`.github/workflows/build-runtime.yml`](.github/workflows/bui
    `id`, the feature archive hash/size/id, unique feature/layer ids and the reserved
    `excludes`, and it validates and publishes `debian-packages-<abi>-desktop-feature.txt`
    (same `DESKTOP_PACKAGES`, all base package names present); an artifact set without
-   feature directories still assembles with no `features` field. It also writes the optional `previous` field,
-   requires the desktop `smoke-<abi>.json` with every `desktop` result true, requires the desktop
+feature directories still assembles with no `features` field. It also writes the optional `previous` field,
+   requires the feature smoke result (all checks true, same feature/base archives) when a
+   features directory is present,
+requires the desktop `smoke-<abi>.json` with every `desktop` result true, requires the desktop
    `baseId` to end in `-desktop` with the same Debian snapshot and pnpm version as the minimal
    build, and checks that every package in `DESKTOP_PACKAGES` is in the published
    `debian-packages-<abi>-desktop.txt`,

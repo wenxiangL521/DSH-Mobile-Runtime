@@ -166,10 +166,17 @@ done
 [ -n "$QSVG" ] || fail "missing Qt SVG icon engine libqsvgicon.so"
 
 BASE_ID=$("$NODE_BIN" -p "require('/opt/dsh-runtime/base.json').baseId" 2>/dev/null || true)
-case "$BASE_ID" in
-  *-desktop) ;;
-  *) fail "desktop base.json baseId does not end with -desktop: '$BASE_ID'" ;;
-esac
+if [ -n "${DSH_DESKTOP_EXPECT_BASE_ID:-}" ]; then
+  # The feature smoke test runs this script on the minimal base plus the feature
+  # overlay, where base.json still carries the minimal base id.
+  [ "$BASE_ID" = "$DSH_DESKTOP_EXPECT_BASE_ID" ] || \
+    fail "base.json baseId '$BASE_ID' does not match the expected base '$DSH_DESKTOP_EXPECT_BASE_ID'"
+else
+  case "$BASE_ID" in
+    *-desktop) ;;
+    *) fail "desktop base.json baseId does not end with -desktop: '$BASE_ID'" ;;
+  esac
+fi
 printf '  breeze=%s svg=%s\n  fonts=ok qsvgicon=%s\n  baseId=%s\n' "$BREEZE/index.theme" "$SVG" "$QSVG" "$BASE_ID"
 
 log "generating VNC password file with tigervncpasswd -f"
