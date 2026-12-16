@@ -25,6 +25,11 @@ packages on demand in an older minimal runtime, starts `Xtigervnc` bound to `127
 with VNC password authentication and runs `startlxqt` without systemd (App-managed process
 group, optional chroot launch).
 
+The Debian base is not built from live `deb.debian.org`; it uses a dated snapshot of the
+**stable** `trixie` suite (plus `trixie-updates` and `trixie-security`). The snapshot date is
+advanced in `scripts/versions.env` with a `BASE_REVISION` bump, so each base archive stays
+reproducible and new security/point-release packages are picked up deliberately.
+
 ## Release assets
 
 | Asset | What it is |
