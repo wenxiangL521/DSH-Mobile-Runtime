@@ -73,7 +73,7 @@ try {
   const Sandbox = (await load('dsh-sandbox-policy/lib/index.js')).SandboxPolicyService;
   need(typeof Sandbox?.prototype?.resolve === 'function', 'the sandbox policy service has no method resolve()');
 } catch (error) { need(false, `dsh-sandbox-policy cannot be imported: ${error.message}`); }
-need(/get\(id\) \{\s*return this\.store\.get\(id\)\?\.session;/.test(readJs('dsh-session-store')), 'the session store no longer has get(id) that returns the live session (the gate finds the parent of a subagent with it)');
+need(/get\(id\) \{\s*return this\.store\.get\(id\)\?\.session;/.test(readJs('dsh-session') + '\n' + readJs('dsh-session-store')), 'the session store no longer has get(id) that returns the live session (the gate finds the parent of a subagent with it)');
 need(read('dsh-session/lib/index.js').includes('parentSession'), 'session headers no longer carry `parentSession` (the gate finds the session that started a subagent with it)');
 need(read('dsh-subagent/lib/index.js').includes('"delegation"'), 'dsh-subagent no longer marks the policy it hands to a child as a delegation');
 
