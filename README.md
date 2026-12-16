@@ -13,6 +13,15 @@ The app downloads the layers once, checks them against a signed manifest, unpack
 into its private storage and starts the harness inside proot. Everything is built by
 GitHub Actions in this repository and published only as GitHub release assets.
 
+## Optional LXQt desktop
+
+Our fork also ships a lightweight local desktop in the base layer so DSH Mobile can show it
+with its built-in RFB (VNC) client: **LXQt 2** (`lxqt-core`, `openbox`), **TigerVNC**
+(`Xtigervnc`, `tigervncpasswd`), **dbus-x11** and fonts (`fonts-dejavu-core`,
+`fonts-wqy-zenhei`). The App installs these packages on demand when the installed runtime
+predates them, starts `Xtigervnc` bound to `127.0.0.1:5901` with VNC password authentication
+and runs `startlxqt` without systemd (App-managed process group, optional chroot launch).
+
 ## Release assets
 
 | Asset | What it is |
