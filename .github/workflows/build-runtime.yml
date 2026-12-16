@@ -239,9 +239,72 @@ jobs:
             ${{ runner.temp }}/smoke-${{ matrix.variant }}/desktop-logs/*
           if-no-files-found: ignore
 
+  features:
+    name: Desktop feature ${{ matrix.abi }}
+    needs: [prepare, layers]
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            runner: ubuntu-24.04-arm
+          - abi: x86_64
+            runner: ubuntu-24.04
+    env:
+      ABI: ${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Disk space
+        run: |
+          df -h / "$RUNNER_TEMP"
+          avail=$(df --output=avail -k / | tail -1)
+          if [ "$avail" -lt 25000000 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+            df -h /
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: layers-${{ matrix.abi }}
+          path: artifacts/layers-${{ matrix.abi }}
+      - name: Build desktop feature layer
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/feature-work"
+          docker pull mirror.gcr.io/library/debian:trixie
+          docker tag mirror.gcr.io/library/debian:trixie debian:trixie
+          docker run --rm --privileged \
+            -v "$PWD:/src" -v "$RUNNER_TEMP/feature-work:/work" -w /src \
+            debian:trixie bash scripts/build-feature-layer.sh "$ABI" \
+              "artifacts/layers-$ABI" "out/features-$ABI"
+          sudo chown -R "$(id -u):$(id -g)" out
+          sudo rm -rf "$RUNNER_TEMP/feature-work"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Desktop feature $ABI"
+            if [ -f "out/features-$ABI/features-$ABI.json" ]; then
+              echo
+              echo '```json'
+              jq '{feature, id, file, size, sha256, requiresBase, entries, unpackedSize, diff: (.diff | del(.deleted, .addedPackages, .removedPackages, .changedPackages))}' "out/features-$ABI/features-$ABI.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: features-${{ matrix.abi }}
+          path: out/features-${{ matrix.abi }}
+          compression-level: 0
+          if-no-files-found: error
+
   release:
     name: Manifest and release
-    needs: [prepare, proot-android, layers]
+    needs: [prepare, proot-android, layers, features]
     if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -346,7 +409,7 @@ jobs:
           done
           sha256sum -c SHA256SUMS.txt
           # Every file the manifest names must be in SHA256SUMS.txt with the same hash and size.
-          jq -r '[.archs[] | (.proot[], .layers[], .desktopBase?)] + .proot.sources | .[] | select(. != null) | "\(.sha256)  \(.file) \(.size)"' manifest.json | while read -r h f size; do
+          jq -r '[.archs[] | (.proot[], .layers[], .desktopBase?, (.features[]? | .layers[]?))] + .proot.sources | .[] | select(. != null) | "\(.sha256)  \(.file) \(.size)"' manifest.json | while read -r h f size; do
             grep -q "^$h  $f\$" SHA256SUMS.txt || { echo "$f: hash in manifest.json is not in SHA256SUMS.txt"; exit 1; }
             [ "$(stat -c %s "$f")" = "$size" ] || { echo "$f: size differs from the manifest"; exit 1; }
           done
@@ -367,7 +430,7 @@ jobs:
 
   report:
     name: Issue for a failed build
-    needs: [prepare, proot-android, layers, release]
+    needs: [prepare, proot-android, layers, features, release]
     # Only when a build was wanted. A quiet "nothing to do" run never gets here.
     if: ${{ !cancelled() && needs.prepare.outputs.build == 'true' }}
     runs-on: ubuntu-24.04
@@ -380,7 +443,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       HARNESS_VERSION: ${{ needs.prepare.outputs.harness_version }}
       RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
-      RESULTS: "prepare=${{ needs.prepare.result }} proot-android=${{ needs.proot-android.result }} layers=${{ needs.layers.result }} release=${{ needs.release.result }}"
+      RESULTS: "prepare=${{ needs.prepare.result }} proot-android=${{ needs.proot-android.result }} layers=${{ needs.layers.result }} features=${{ needs.features.result }} release=${{ needs.release.result }}"
       RELEASE_RESULT: ${{ needs.release.result }}
       REPORT: ${{ github.event_name == 'schedule' || inputs.report_failures }}
       DRY_RUN: ${{ inputs.dry_run }}

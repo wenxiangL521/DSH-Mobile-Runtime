@@ -27,6 +27,43 @@ packages on demand in an older minimal runtime, starts `Xtigervnc` bound to `127
 with VNC password authentication and runs `startlxqt` without systemd (App-managed process
 group, optional chroot launch).
 
+### Optional desktop feature layer (incremental)
+
+Next to the full `desktopBase` variant, the build also produces an optional **desktop
+feature layer** (`dsh-runtime-feature-desktop-<abi>.tar.zst`). It is an incremental overlay
+for the minimal base: `scripts/build-feature-layer.sh` unpacks the exact minimal base
+layer, copies it, installs the same `DESKTOP_PACKAGES` from the same Debian snapshot in a
+chroot (with the same dpkg path exclusions and cleanup as `build-layers.sh`), restores the
+reserved runtime files, and diffs the trees with `scripts/feature-layer.py`. The overlay
+contains only files, directories and symbolic links that are new or changed. It is a GNU
+tar with `zstd -19 --long=27`, fixed owner/mtime and sorted names for reproducibility,
+validated by `scripts/tar-stats.py` and `feature-layer.py check-tar` (no absolute or `..`
+names, no duplicates, no reserved paths). The build also checks arm64 ELF alignment and
+runs a round-trip: it unpacks the minimal base plus the packed feature layer and proves
+that the resulting tree equals the installed tree.
+
+The manifest lists the feature under `archs.<abi>.features[]` with `id: "desktop"`,
+`requiresBase` equal to the exact `id` of the minimal base layer in
+`archs.<abi>.layers` (including its `-<hash12>` suffix), and one layer object whose `name`
+is `desktop`, whose `id` is `desktop-<hash12>`, and whose `file` is the feature archive.
+The layer's `excludes` lists the reserved runtime paths the overlay never contains or
+changes: `/opt/dsh`, `/usr/local/bin/dsh`, `/opt/dsh-runtime`, `/root`, `/workspaces`,
+`/tmp`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/hostname`, `/etc/machine-id`,
+`/var/lib/dbus/machine-id`, `/proc`, `/sys`, `/dev` and `/run`. Package-management
+metadata needed after the install (`/var/lib/dpkg/status`, `/etc/alternatives`,
+`/etc/ld.so.cache` and the new packages' dpkg info files) is part of the overlay.
+
+To use it, the app installs the minimal base (`layers[base]`, whose `id` must equal
+`requiresBase`), unpacks the feature layer over it, then unpacks the harness layer. If the
+installed base has a different `id`, the feature layer does not apply: download the
+matching minimal base or use the full `desktopBase` variant instead. Known limitation: a
+tar overlay cannot delete files. Deletions are recorded in `diff.deleted` of
+`features-<abi>.json` (directory/non-directory type changes fail the build). Installed
+desktop packages on the pinned snapshot do not delete files today, and the round-trip check
+verifies every other path. The `features-<abi>` CI artifact also holds
+`debian-packages-<abi>-desktop-feature.txt`, the full package list after installing the
+feature in the same `package version` format as the other package lists.
+
 The Debian base is not built from live `deb.debian.org`; it uses a dated snapshot of the
 **stable** `trixie` suite (plus `trixie-updates` and `trixie-security`). The snapshot date is
 advanced in `scripts/versions.env` with a `BASE_REVISION` bump, so each base archive stays
@@ -41,6 +78,7 @@ reproducible and new security/point-release packages are picked up deliberately.
 | `SHA256SUMS.txt` | `sha256sum` output for every other asset. |
 | `dsh-runtime-base-<abi>.tar.zst` | Base layer: Debian, Node.js, pnpm, runtime support files. |
 | `dsh-runtime-base-<abi>-desktop.tar.zst` | Optional desktop base: the base layer plus LXQt, TigerVNC, fonts and SVG icon support. |
+| `dsh-runtime-feature-desktop-<abi>.tar.zst` | Optional desktop feature layer: incremental overlay (GNU tar, zstd) for the minimal base, pinned by `requiresBase`. |
 | `dsh-runtime-harness-<abi>.tar.zst` | Harness layer: `/opt/dsh` and `/usr/local/bin/dsh`. |
 | `android-<abi>-libproot.so` | proot for Android. Install as `jniLibs/<abi>/libproot.so`. |
 | `android-<abi>-libproot-loader.so` | proot's loader. Install as `jniLibs/<abi>/libproot-loader.so`. |
@@ -48,6 +86,7 @@ reproducible and new security/point-release packages are picked up deliberately.
 | `talloc-source-<version>.tar.gz` | The exact talloc source linked into proot (LGPL-3.0). |
 | `debian-packages-<abi>.txt` | Every Debian package in the base layer, with its version. |
 | `debian-packages-<abi>-desktop.txt` | Every Debian package in the desktop base layer, with its version. |
+| `debian-packages-<abi>-desktop-feature.txt` | Every Debian package after applying the desktop feature layer to the minimal base, with its version. |
 
 `<abi>` is `arm64-v8a` or `x86_64`, the Android ABI names.
 
@@ -94,6 +133,13 @@ The two layers are separate files so a harness update does not download Debian a
 - **base** owns the whole tree except the harness paths (`excludes`: `/opt/dsh`,
   `/usr/local/bin/dsh`).
 - **harness** owns `/opt/dsh` and `/usr/local/bin/dsh`.
+- **desktop feature** (optional, in `archs.<abi>.features[]`): an incremental overlay for
+  one exact minimal base (`requiresBase` equals that base layer's `id`). It is unpacked over
+  the minimal base before the harness layer. Its layer `id` is `desktop-<hash12>` and its
+  `excludes` lists the reserved runtime paths it never touches (see "Optional desktop
+  feature layer"). A feature layer counts as installed only if both its `id` and `sha256`
+  match, like the other layers. When the base changes, `requiresBase` no longer matches;
+  install the matching feature layer for the new base or use `desktopBase`.
 
 A layer `id` is a readable part, a dash, and the first 12 hex digits of the SHA-256 of the
 layer archive (the same value as `sha256`, truncated):
@@ -260,6 +306,8 @@ appears.
 | `archs.<abi>.debianArch` | string | `arm64` or `amd64`. |
 | `archs.<abi>.proot[]` | array of file | The two proot binaries, each with `installAs` (`libproot.so`, `libproot-loader.so`). |
 | `archs.<abi>.layers[]` | array of layer | In install order: `base`, then `harness`. |
+| `archs.<abi>.desktopBase` | layer, optional | Full desktop base variant (LXQt, TigerVNC, fonts; `name` is `base`), present when the release carries the `DESKTOP=1` base layer. Use it instead of `layers[base]` when desktop is wanted. |
+| `archs.<abi>.features[]` | array of feature, optional | Optional feature overlays, each `{ "id", "requiresBase", "layers" }`. `id` is `desktop`, `requiresBase` is the exact `id` of the minimal base layer in `archs.<abi>.layers` (the installed base must have that id), and `layers[]` are layer objects unpacked in order over that base. Absent in releases built before feature layers. |
 
 A **file** object is `{ "file", "size", "sha256" }` plus extra fields: `file` is the asset name,
 `size` the exact byte size of the download, `sha256` its lower-case hex SHA-256.
@@ -268,16 +316,21 @@ A **layer** is a file object plus:
 
 | Field | Meaning |
 |---|---|
-| `name` | `base` or `harness`. |
-| `id` | Identity of the layer content: readable part plus 12 hex digits of the archive SHA-256 (see "Layers and updates"). Skip a download only if both `id` and `sha256` match the installed layer. |
+| `name` | `base`, `harness`, or the feature id (`desktop`) inside `features[].layers[]`. |
+| `id` | Identity of the layer content: readable part plus 12 hex digits of the archive SHA-256 (see "Layers and updates"), for example `dsh-<version>-<hash12>` or `desktop-<hash12>`. Skip a download only if both `id` and `sha256` match the installed layer. |
 | `compression` | `zstd`. |
 | `zstdWindowLog` | `27`: the decoder needs a 128 MiB window. Standard decoders accept this without special flags. |
 | `format` | `tar (GNU)`. |
 | `unpackedSize` | Sum of the sizes of all regular files in the layer, in bytes. Real disk use is higher (blocks, directories, link2symlink files); check for about 1.3 times this plus some headroom before unpacking. |
 | `entries` | Number of tar entries. Use it for progress. |
-| `owns` | Guest paths this layer owns (`["/"]` for base). |
-| `excludes` | Base only: paths inside `owns` that belong to other layers. |
+| `owns` | Guest paths this layer owns (`["/"]` for base and the desktop feature). |
+| `excludes` | Paths inside `owns` this layer does not contain: harness paths for base, reserved runtime paths (`/opt/dsh`, `/usr/local/bin/dsh`, `/root`, `/workspaces`, `/tmp`, `/etc/resolv.conf`, ...) for a feature layer. |
 | `modulePack`, `dedupe` | Harness only, optional: `{buildId, packBytes, modules}` of the module pack and `{copiesLinked, filesSaved, bytesSaved}` of the shared nested packages. For information only. |
+
+A **feature** is `{ "id", "requiresBase", "layers" }`. Each feature layer has the usual
+layer fields; its `name` is the feature id (`desktop`) and its `id` is
+`desktop-<hash12>`. It is an incremental overlay (new or changed entries only, no
+deletions) for the base layer whose `id` equals `requiresBase`.
 
 ## Verifying a release
 
@@ -743,11 +796,22 @@ Everything runs in [`.github/workflows/build-runtime.yml`](.github/workflows/bui
    checked with `scripts/verify-resolution.mjs`), installs `/opt/dsh/mobile` and checks it against
    the harness (`scripts/mobile/check-interfaces.mjs`), prunes, checks ELF alignment, records the
    module pack (`scripts/record-pack.sh`) and packs the harness layer.
-3. **Pruning** (`scripts/prune.py`) only removes directories named for another OS or another
+3. **Desktop feature layer** (`features`): for each ABI, `scripts/build-feature-layer.sh` runs
+   in a privileged `debian:trixie` container on the runner. It downloads the minimal
+   `layers-<abi>` artifact, verifies its `layers-<abi>.json` against the base archive, unpacks
+   the minimal base, copies it, installs `DESKTOP_PACKAGES` from the same Debian snapshot in a
+   chroot (same dpkg path exclusions and cleanup as `build-layers.sh`), restores the reserved
+   runtime files, diffs the trees with `scripts/feature-layer.py`, packs the incremental
+   overlay with GNU tar/zstd, checks it with `tar-stats.py` and `feature-layer.py check-tar`,
+   checks arm64 ELF alignment, and re-applies the packed overlay to a fresh copy of the
+   minimal base to prove the resulting tree equals the installed tree. It writes
+   `dsh-runtime-feature-desktop-<abi>.tar.zst`, `features-<abi>.json` and
+   `debian-packages-<abi>-desktop-feature.txt` to the `features-<abi>` artifact.
+4. **Pruning** (`scripts/prune.py`) only removes directories named for another OS or another
    CPU architecture (such as `prebuilds/win32-x64` or `prebuilds/linux-arm64` on x86_64) that
    hold native binaries and no JavaScript or package files. Every removal and its size is in
    the build log and in `prune-<abi>.json`.
-4. **Checks before a release**: `readelf -lW` on every ELF file: in the arm64 bundle and in
+5. **Checks before a release**: `readelf -lW` on every ELF file: in the arm64 bundle and in
    both proot builds each LOAD segment must be aligned to 16 KB or more; for the x86_64 bundle
    the result is only reported (Debian builds x86_64 with 4 KB alignment). Then
    `scripts/smoke-test.sh` unpacks both layers as an unprivileged user, runs a few guest checks
@@ -782,12 +846,18 @@ Everything runs in [`.github/workflows/build-runtime.yml`](.github/workflows/bui
    `lxqt-session`/`openbox`/`lxqt-panel` alive and to answer `org.freedesktop.DBus.GetId` via
    `dbus-send`. The result is the `desktop` field of `smoke-<abi>.json`; its transcript and
    per-process logs are uploaded with the smoke logs.
-5. **Release**: `scripts/assemble-release.py` writes `manifest.json` and the notes,
+6. **Release**: `scripts/assemble-release.py` writes `manifest.json` and the notes,
    `scripts/sign-manifest.sh` signs it with the `RUNTIME_SIGNING_KEY` secret (and checks the
    signature against the committed public key), writes `SHA256SUMS.txt`, and the job creates
    the GitHub release. Before writing the manifest, the assembler downloads the manifest of
-   the previous published release and fails the build if any layer has the same `id` as the
-   same layer there but a different `sha256`. It also writes the optional `previous` field,
+   the previous published release and fails the build if any layer (including `desktopBase`
+   and feature layers) has the same `id` as the same layer there but a different `sha256`.
+   When the `features-<abi>` artifact is present, the assembler writes the optional
+   `archs.<abi>.features` entry after checking `requiresBase` equals the minimal base layer
+   `id`, the feature archive hash/size/id, unique feature/layer ids and the reserved
+   `excludes`, and it validates and publishes `debian-packages-<abi>-desktop-feature.txt`
+   (same `DESKTOP_PACKAGES`, all base package names present); an artifact set without
+   feature directories still assembles with no `features` field. It also writes the optional `previous` field,
    requires the desktop `smoke-<abi>.json` with every `desktop` result true, requires the desktop
    `baseId` to end in `-desktop` with the same Debian snapshot and pnpm version as the minimal
    build, and checks that every package in `DESKTOP_PACKAGES` is in the published

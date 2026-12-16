@@ -21,6 +21,10 @@ import shutil
 HERE = os.path.dirname(os.path.abspath(__file__))
 ABIS = ["arm64-v8a", "x86_64"]
 HARNESS_PATHS = ["/opt/dsh", "/usr/local/bin/dsh"]
+# Reserved paths a feature layer must list in its `excludes` and never contain.
+FEATURE_RESERVED_PATHS = [
+    "/opt/dsh", "/usr/local/bin/dsh", "/root", "/workspaces", "/tmp", "/etc/resolv.conf",
+]
 ID_HASH_LEN = 12
 # The permission presets of /opt/dsh/mobile/android.patch.yml, in the order the harness reports them.
 PRESET_IDS = ["danger-full-access", "ask-commands"]
@@ -79,6 +83,19 @@ def check_against_previous(archs, prev_path):
         old_d, new_d = old_arch.get("desktopBase"), arch.get("desktopBase")
         if old_d and new_d and old_d["id"] == new_d["id"] and old_d["sha256"] != new_d["sha256"]:
             bad.append(f"{abi} desktopBase: id {new_d['id']} unchanged but sha256 {old_d['sha256']} -> {new_d['sha256']}")
+        old_features = {f["id"]: {l["name"]: l for l in f.get("layers", [])}
+                        for f in old_arch.get("features", [])}
+        for feat in arch.get("features", []):
+            old_f = old_features.get(feat["id"], {})
+            for l in feat.get("layers", []):
+                o = old_f.get(l["name"])
+                if o is None:
+                    continue
+                same_id, same_hash = o["id"] == l["id"], o["sha256"] == l["sha256"]
+                print(f"{abi} {feat['id']}/{l['name']}: previous id {o['id']}, new id {l['id']}, "
+                      f"{'identical archive' if same_hash else 'archive changed'}")
+                if same_id and not same_hash:
+                    bad.append(f"{abi} {feat['id']}/{l['name']}: id {l['id']} unchanged but sha256 {o['sha256']} -> {l['sha256']}")
     if bad:
         raise SystemExit("layer id reused for different content:\n  " + "\n  ".join(bad))
 
@@ -155,6 +172,21 @@ def change_notes(prev, manifest, archs):
             lines.append("- Base layer (Debian, Node.js and pnpm): unchanged. Apps that already have it do not download it again.")
         if any("desktopBase" in archs[abi] for abi in ABIS):
             lines.append("- Desktop base variant (LXQt, TigerVNC and fonts): optional `desktopBase` base layer per architecture for the App's desktop page.")
+        if any(archs[abi].get("features") for abi in ABIS):
+            prev_features = {abi: {f["id"]: {l["name"]: l for l in f.get("layers", [])}
+                                   for f in prev.get("archs", {}).get(abi, {}).get("features", [])}
+                             for abi in ABIS}
+            changed = None
+            if any(prev_features.values()):
+                changed = any(
+                    not same_layer(prev_features[abi].get(feat["id"], {}).get(l["name"]), l)
+                    for abi in ABIS for feat in archs[abi].get("features", []) for l in feat.get("layers", []))
+            if changed is None:
+                lines.append("- Desktop feature layer (optional): incremental `features` overlay on the minimal base, pinned to it by `requiresBase`.")
+            elif changed:
+                lines.append("- Desktop feature layer (optional): changed.")
+            else:
+                lines.append("- Desktop feature layer (optional): unchanged.")
         p0, p1 = prev["proot"]["commit"], cur["proot"]["commit"]
         lines.append(f"- proot: {p0[:12]} to {p1[:12]}." if p0 != p1 else f"- proot: unchanged ({p1[:12]}).")
         lines += [f"- Rollback: the manifest's `previous` field points at `{pid}` (harness {h0}). "
@@ -273,6 +305,78 @@ def main():
             "unpackedSize": db["unpackedSize"], "entries": db["entries"],
             "owns": ["/"], "excludes": HARNESS_PATHS,
         }
+        minimal_base_id = layers[0]["id"]
+        assert layers[0]["name"] == "base" and layers[1]["name"] == "harness", f"{abi}: layer order"
+        feature_entries = []
+        feature_layer_ids = set()
+        feat_dir = os.path.join(art, f"features-{abi}")
+        if os.path.isdir(feat_dir):
+            fdoc_path = os.path.join(feat_dir, f"features-{abi}.json")
+            assert os.path.isfile(fdoc_path), f"{abi}: feature description missing ({fdoc_path})"
+            fdoc = json.load(open(fdoc_path))
+            assert fdoc.get("abi") == abi, f"{abi}: feature description is for ABI {fdoc.get('abi')!r}"
+            feature_id = fdoc.get("feature")
+            assert feature_id == "desktop", f"{abi}: unexpected feature id {feature_id!r}"
+            assert fdoc.get("name") == "desktop", f"{abi}: feature layer name {fdoc.get('name')!r}"
+            for k in ("debianArch", "debianSuite", "debianSnapshot", "nodeVersion", "pnpmVersion"):
+                assert fdoc.get(k) == doc.get(k), \
+                    f"{abi}: feature {k} {fdoc.get(k)!r} differs from minimal base {doc.get(k)!r}"
+            assert fdoc.get("baseId") == doc["base"]["id"], \
+                f"{abi}: feature baseId {fdoc.get('baseId')!r} != minimal base readable id {doc['base']['id']!r}"
+            assert fdoc.get("requiresBase") == minimal_base_id, \
+                f"{abi}: feature requiresBase {fdoc.get('requiresBase')!r} != minimal base id {minimal_base_id!r}"
+            expected_file = f"dsh-runtime-feature-desktop-{abi}.tar.zst"
+            assert fdoc.get("file") == expected_file, f"{abi}: feature file {fdoc.get('file')!r} != {expected_file!r}"
+            fsrc = os.path.join(feat_dir, expected_file)
+            assert os.path.isfile(fsrc), f"{abi}: feature archive missing ({fsrc})"
+            fentry = asset(fsrc, a.out)
+            assert fentry["sha256"] == fdoc.get("sha256"), f"{abi}: {expected_file} changed between build and release"
+            assert fentry["size"] == fdoc.get("size"), f"{abi}: {expected_file} size differs from feature description"
+            feature_layer_id = f"{fdoc['name']}-{fentry['sha256'][:ID_HASH_LEN]}"
+            assert fdoc.get("id") == feature_layer_id, \
+                f"{abi}: feature layer id {fdoc.get('id')!r} != {feature_layer_id!r}"
+            owns = fdoc.get("owns")
+            excludes = fdoc.get("excludes")
+            assert isinstance(owns, list) and owns and all(isinstance(p, str) and p.startswith("/") for p in owns), \
+                f"{abi}: feature owns {owns!r}"
+            assert isinstance(excludes, list) and all(isinstance(p, str) and p.startswith("/") for p in excludes), \
+                f"{abi}: feature excludes {excludes!r}"
+            missing_excl = [p for p in FEATURE_RESERVED_PATHS if p not in excludes]
+            assert not missing_excl, f"{abi}: feature excludes lacks {missing_excl}"
+            assert fdoc.get("compression") == "zstd", f"{abi}: feature compression {fdoc.get('compression')!r}"
+            assert fdoc.get("zstdWindowLog", 27) == 27, f"{abi}: feature zstdWindowLog {fdoc.get('zstdWindowLog')!r}"
+            assert fdoc.get("format") == "tar (GNU)", f"{abi}: feature format {fdoc.get('format')!r}"
+            assert isinstance(fdoc.get("entries"), int) and fdoc["entries"] > 0, f"{abi}: feature entries {fdoc.get('entries')!r}"
+            assert isinstance(fdoc.get("unpackedSize"), int) and fdoc["unpackedSize"] >= 0, \
+                f"{abi}: feature unpackedSize {fdoc.get('unpackedSize')!r}"
+            used_ids = {l["id"] for l in layers} | {archs[abi]["desktopBase"]["id"]}
+            assert feature_layer_id not in used_ids and feature_layer_id not in feature_layer_ids, \
+                f"{abi}: duplicate feature layer id {feature_layer_id}"
+            feature_layer_ids.add(feature_layer_id)
+            fpl_name = f"debian-packages-{abi}-desktop-feature.txt"
+            fpl = os.path.join(feat_dir, fpl_name)
+            assert os.path.isfile(fpl), f"{abi}: desktop feature Debian package list missing ({fpl})"
+            shutil.copy2(fpl, os.path.join(a.out, fpl_name))
+            finstalled = {line.split()[0] for line in open(fpl) if line.strip()}
+            missing_fpkgs = [p for p in desktop_packages if p not in finstalled]
+            assert not missing_fpkgs, f"{abi}: desktop feature package list lacks {missing_fpkgs}"
+            base_installed = {line.split()[0] for line in open(os.path.join(d, f"debian-packages-{abi}.txt")) if line.strip()}
+            missing_base = sorted(base_installed - finstalled)
+            assert not missing_base, f"{abi}: desktop feature package list lacks base packages {missing_base[:10]}"
+            feature_entries.append({
+                "id": feature_id,
+                "requiresBase": fdoc["requiresBase"],
+                "layers": [{
+                    "file": fentry["file"], "size": fentry["size"], "sha256": fentry["sha256"],
+                    "name": fdoc["name"], "id": feature_layer_id,
+                    "compression": "zstd", "zstdWindowLog": 27, "format": "tar (GNU)",
+                    "unpackedSize": fdoc["unpackedSize"], "entries": fdoc["entries"],
+                    "owns": owns, "excludes": excludes,
+                }],
+            })
+        if feature_entries:
+            assert len({f["id"] for f in feature_entries}) == len(feature_entries), f"{abi}: duplicate feature id"
+            archs[abi]["features"] = feature_entries
         for extra in (f"debian-packages-{abi}.txt",):
             shutil.copy2(os.path.join(d, extra), os.path.join(a.out, extra))
         shutil.copy2(dp, os.path.join(a.out, f"debian-packages-{abi}-desktop.txt"))
@@ -411,6 +515,9 @@ def main():
     for abi in ABIS:
         for l in archs[abi]["layers"]:
             lines.append(f"| {abi} | {l['name']} | `{l['file']}` | {mib(l['size'])} | {mib(l['unpackedSize'])} | {l['entries']:,} |")
+        for feat in archs[abi].get("features", []):
+            for l in feat["layers"]:
+                lines.append(f"| {abi} | {feat['id']}/{l['name']} (feature) | `{l['file']}` | {mib(l['size'])} | {mib(l['unpackedSize'])} | {l['entries']:,} |")
     lines += ["", "| Architecture | proot | loader | Smoke test: first start to ready | Pruned |",
               "|---|---|---|---|---|"]
     for abi in ABIS:
