@@ -30,11 +30,6 @@ The Debian base is not built from live `deb.debian.org`; it uses a dated snapsho
 advanced in `scripts/versions.env` with a `BASE_REVISION` bump, so each base archive stays
 reproducible and new security/point-release packages are picked up deliberately.
 
-The harness version is pinned to the newest release the DSH Mobile 0.25.0 protocol and the
-Android permission patch still support (`PINNED_HARNESS_VERSION` in `scripts/versions.env`).
-At the time of writing that is `@deepseek-ai/dsh 0.2.2-rc.5`; newer npm releases such as
-`0.3.0-rc.3` remove RPCs the app uses (`session/modelCatalog`) and need an app/patch port first.
-
 ## Release assets
 
 | Asset | What it is |

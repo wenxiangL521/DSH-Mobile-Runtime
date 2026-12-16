@@ -13,14 +13,9 @@
 # failure is reported like any other failed build.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=versions.env
-. "$HERE/versions.env"
 REPO=${GITHUB_REPOSITORY:?}
 EVENT=${EVENT_NAME:-workflow_dispatch}
 REQ=${HARNESS_INPUT:-latest}; REQ=${REQ:-latest}
-if [ "$REQ" = "latest" ] && [ -n "${PINNED_HARNESS_VERSION:-}" ]; then
-  REQ="$PINNED_HARNESS_VERSION"
-fi
 REBUILD=${REBUILD:-false}; DRY_RUN=${DRY_RUN:-false}; SIMULATE=${SIMULATE_FAILURE:-none}
 OUT=${GITHUB_OUTPUT:-/dev/null}
 SUM=${GITHUB_STEP_SUMMARY:-/dev/null}
